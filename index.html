@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>語音合成 Speech Synthesis（共振峰合成示範）</title>
+<style>
+:root{--bg:#f6f4fb;--card:#fff;--ink:#221c33;--mut:#655d7d;--acc:#7c3aed;--acc2:#db2777;--line:#e2dcf2}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{background:linear-gradient(135deg,#4c1d95,#db2777);color:#fff;padding:22px 16px}header h1{margin:0;font-size:1.6rem}header p{margin:6px 0 0;opacity:.93;max-width:780px}
+main{max-width:980px;margin:0 auto;padding:16px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 2px 10px rgba(60,30,110,.06)}
+h2{margin:.1em 0 .5em;font-size:1.15rem}.mut{color:var(--mut);font-size:.92rem}
+.vowels{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+.vowels button{font:inherit;text-align:left;border:1px solid var(--line);background:#faf8ff;border-radius:11px;padding:9px 11px;cursor:pointer}
+.vowels button:hover{border-color:var(--acc)}.vowels button.sel{background:var(--acc);color:#fff;border-color:var(--acc)}
+.vowels b{font-size:1.25rem}.vowels small{display:block;opacity:.8}
+button.act{font:inherit;border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 14px;cursor:pointer}
+button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+label.sl{display:grid;gap:2px;min-width:210px;flex:1}input[type=range]{width:100%}
+input[type=text]{font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:9px;flex:1;min-width:220px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{background:#f1ebfd;border:1px solid var(--line);border-radius:10px;padding:7px 11px;font-size:.92rem}
+.chip b{color:var(--acc)}canvas#spec{width:100%;height:180px;background:#17102b;border-radius:11px;display:block}
+table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
+footer{max-width:980px;margin:0 auto;padding:0 16px 28px;color:var(--mut);font-size:.88rem}
+code{background:#f1ebfd;padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header><h1>🗣️ 語音合成</h1><p>共振峰合成（formant synthesis）：鋸齒波聲源模擬聲帶振動，再通過 F1／F2／F3 三個並聯帶通濾波器模擬口腔共鳴，拼出母音與拼音音節。<b>合成示範，非真人語音</b>，聽起來像機器人是正常的！</p></header>
+<main>
+<section class="card">
+<h2>母音圖表（點選播放）</h2>
+<p class="mut">F1 約略對應嘴巴開合（越高嘴越開），F2 約略對應舌頭前後（越高舌越前）。下表數值為約略的典型值（成年男性說話者量級），僅供示範。</p>
+<div class="vowels" id="vowel-chart"></div>
+<div class="row">
+<label class="sl">音高 Pitch：<span id="pitch-val">140 Hz</span><input type="range" id="pitch" min="80" max="300" value="140"></label>
+<label class="sl">時長 Duration：<span id="dur-val">0.60 秒</span><input type="range" id="duration" min="20" max="120" value="60"></label>
+<button class="act primary" id="b-play-vowel">▶ 播放選取母音</button>
+</div>
+<canvas id="spec" width="900" height="180" aria-label="頻譜示意圖"></canvas>
+<p class="mut" id="spec-desc">頻譜示意：橫軸頻率、直條為諧波能量，峰值落在共振峰附近——這正是母音音色的來源。</p>
+</section>
+<section class="card">
+<h2>拼音音節序列</h2>
+<p class="mut">輸入帶聲調數字的拼音，空格分隔，例如 <code>ni3 hao3</code>、<code>wo3 ai4 tai2 wan1</code>、<code>xue2 xi2 zhong1 wen2</code>。聲調 1 平、2 揚、3 拐、4 降、5 輕聲；ü 可寫 v（如 <code>nv3</code>）。程式會拆出聲母、韻母與聲調，依聲調曲線滑動音高逐音節播放。</p>
+<div class="row"><input type="text" id="pinyin" value="ni3 hao3" aria-label="拼音輸入">
+<button class="act primary" id="b-play-seq">▶ 播放序列</button>
+<button class="act" data-example="wo3 ai4 tai2 wan1">範例：我愛台灣</button>
+<button class="act" data-example="xue2 xi2 zhong1 wen2 hen3 you3 qu4">範例：學習中文</button></div>
+<div class="chips" id="parsed"></div>
+<p class="mut" id="seq-msg"></p>
+</section>
+<section class="card">
+<h2>共振峰參考表（約略值，Hz）</h2>
+<div style="overflow-x:auto"><table id="formant-table"><thead><tr><th>母音</th><th>注音</th><th>F1</th><th>F2</th><th>F3</th><th>說明</th></tr></thead><tbody></tbody></table></div>
+<p class="mut">雙母音（如 ai、ao）會讓共振峰在兩個母音之間滑動；鼻音韻尾（-n、-ng）以低頻鼻共鳴近似；擦音聲母（s、sh、x…）以濾波噪聲近似、塞音（b、d、g…）以短促爆破近似——都是教學級的粗略模型。</p>
+</section>
+</main>
+<footer>免責聲明：本頁為教育／娛樂用途的合成示範，非真人語音，也不代表任何真人的聲音；共振峰數值為約略值。所有運算都在你的瀏覽器本機進行，不上傳任何資料。</footer>
+<script>
+"use strict";
+/* ---------- vowel formant table (approx. typical values, Hz) ---------- */
+var VOWELS={
+ a:{zhuyin:"ㄚ",f:[730,1090,2440],desc:"開口、低母音"},
+ o:{zhuyin:"ㄛ",f:[570,840,2410],desc:"圓唇、後母音"},
+ e:{zhuyin:"ㄜ",f:[530,1840,2480],desc:"央母音（鵝）"},
+ i:{zhuyin:"ㄧ",f:[270,2290,3010],desc:"前、高母音，F2 很高"},
+ u:{zhuyin:"ㄨ",f:[300,870,2240],desc:"圓唇、後、高母音"},
+ "ü":{zhuyin:"ㄩ",f:[235,2100,2800],desc:"圓唇但舌位靠前"},
+ er:{zhuyin:"ㄦ",f:[490,1350,1690],desc:"捲舌母音，F3 偏低"},
+ "ê":{zhuyin:"ㄝ",f:[610,1900,2600],desc:"前、中母音（耶的韻）"}
+};
+/* finals -> sequence of vowel keys (+ optional nasal coda) */
+var FINALS={
+ a:["a"],o:["o"],e:["e"],i:["i"],u:["u"],v:["ü"],"ü":["ü"],er:["er"],
+ ai:["a","i"],ei:["e","i"],ao:["a","o"],ou:["o","u"],
+ an:["a","n"],en:["e","n"],ang:["a","ng"],eng:["e","ng"],ong:["o","ng"],
+ ia:["i","a"],ie:["i","ê"],iao:["i","a","o"],iu:["i","o","u"],iou:["i","o","u"],
+ ian:["i","ê","n"],in:["i","n"],iang:["i","a","ng"],ing:["i","ng"],iong:["i","o","ng"],
+ ua:["u","a"],uo:["u","o"],uai:["u","a","i"],ui:["u","e","i"],uei:["u","e","i"],
+ uan:["u","a","n"],un:["u","e","n"],uen:["u","e","n"],uang:["u","a","ng"],
+ ueng:["u","e","ng"],"üe":["ü","ê"],ve:["ü","ê"],"üan":["ü","ê","n"],van:["ü","ê","n"],
+ "ün":["ü","n"],vn:["ü","n"]
+};
+/* initials -> articulation type for the crude noise/burst model */
+var INITIALS={
+ b:{type:"plosive",voiced:false},p:{type:"plosive",voiced:false},d:{type:"plosive",voiced:false},
+ t:{type:"plosive",voiced:false},g:{type:"plosive",voiced:false},k:{type:"plosive",voiced:false},
+ m:{type:"nasal"},n:{type:"nasal"},l:{type:"liquid"},r:{type:"liquid"},
+ f:{type:"fricative",freq:6000},s:{type:"fricative",freq:6500},sh:{type:"fricative",freq:3500},
+ x:{type:"fricative",freq:5500},h:{type:"fricative",freq:1800},
+ z:{type:"affricate",freq:6500},c:{type:"affricate",freq:6500},zh:{type:"affricate",freq:3500},
+ ch:{type:"affricate",freq:3500},j:{type:"affricate",freq:5500},q:{type:"affricate",freq:5500},
+ y:{type:"glide"},w:{type:"glide"}
+};
+var TONE_NAMES={1:"陰平（高平）",2:"陽平（上升）",3:"上聲（先降後升）",4:"去聲（下降）",5:"輕聲（短而弱）"};
+/* pitch multipliers across the syllable */
+function toneContour(tone){
+  switch(tone){
+    case 1:return[1.12,1.12];
+    case 2:return[0.88,1.18];
+    case 3:return[0.95,0.72,1.05];
+    case 4:return[1.25,0.68];
+    default:return[0.92,0.85];
+  }
+}
+function parseSyllable(raw){
+  var s=String(raw).trim().toLowerCase();
+  if(!s)return null;
+  var tone=5,m=s.match(/([1-5])$/);
+  if(m){tone=parseInt(m[1],10);s=s.slice(0,-1);}
+  s=s.replace(/u:/g,"ü");
+  var initial="";
+  if(/^(zh|ch|sh)/.test(s))initial=s.slice(0,2);
+  else if(INITIALS[s[0]]&&s.length>1)initial=s[0];
+  var final=s.slice(initial.length);
+  /* y/w orthography -> underlying final */
+  if(initial==="y"){
+    if(final==="i")final="i";else if(final==="u")final="ü";
+    else if(final[0]==="u")final="ü"+final.slice(1);
+    else final="i"+final;
+    initial="";
+  }else if(initial==="w"){
+    final=(final==="u")?"u":"u"+final;initial="";
+  }
+  /* j/q/x + u is really ü */
+  if(/^[jqx]$/.test(initial)&&final[0]==="u")final="ü"+final.slice(1);
+  /* v is the ASCII stand-in for ü (nv3 = nü3, lve4 = lüe4) */
+  final=final.replace(/v/g,"ü");
+  var valid=!!FINALS[final];
+  return{raw:raw,initial:initial,final:final,tone:tone,toneName:TONE_NAMES[tone],
+    vowels:valid?FINALS[final].slice():[],valid:valid,
+    contour:toneContour(tone)};
+}
+function parseSequence(text){
+  return String(text).trim().split(/\s+/).filter(Boolean).map(parseSyllable).filter(Boolean);
+}
+/* formants at position t (0..1) through a final: glide between vowel targets */
+function formantAt(final,t){
+  var seq=FINALS[final];if(!seq)return null;
+  var targets=seq.map(function(k){
+    if(k==="n")return[250,1100,2400];
+    if(k==="ng")return[250,900,2300];
+    return VOWELS[k].f;
+  });
+  if(targets.length===1)return targets[0].slice();
+  var pos=Math.min(.999,Math.max(0,t))*(targets.length-1);
+  var i=Math.floor(pos),frac=pos-i;
+  /* ease: hold near targets, move in the middle */
+  var e=frac<.35?0:frac>.65?1:(frac-.35)/.3;
+  return[0,1,2].map(function(k){return targets[i][k]+(targets[i+1][k]-targets[i][k])*e;});
+}
+/* harmonic spectrum model for the spectrogram-ish canvas + tests */
+function spectrumData(vowelKey,f0,nHarmonics){
+  var v=VOWELS[vowelKey];if(!v)return[];
+  var out=[],n=nHarmonics||40;
+  for(var h=1;h<=n;h++){
+    var freq=f0*h,amp=1/h; /* sawtooth rolloff */
+    var boost=0;
+    v.f.forEach(function(F,idx){
+      var bw=[90,110,160][idx];
+      boost+=Math.exp(-Math.pow(freq-F,2)/(2*bw*bw))*(1-idx*.22);
+    });
+    /* small off-formant floor: a resonator's peak gain (Q~F/BW) is far
+       above its off-resonance response, so the harmonic nearest F1 —
+       not f0 — dominates for open vowels like /a/ */
+    out.push({harmonic:h,freq:freq,amp:amp*(0.08+boost)});
+  }
+  return out;
+}
+/* ---------- audio (guarded; absent in jsdom) ---------- */
+var audioCtx=null;
+function ensureAudio(){
+  if(audioCtx)return audioCtx;
+  var AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return null;
+  try{audioCtx=new AC();}catch(e){return null;}
+  return audioCtx;
+}
+function noiseSource(ctx,dur){
+  var len=Math.max(1,Math.floor(ctx.sampleRate*dur));
+  var buf=ctx.createBuffer(1,len,ctx.sampleRate),d=buf.getChannelData(0);
+  for(var i=0;i<len;i++)d[i]=Math.random()*2-1;
+  var src=ctx.createBufferSource();src.buffer=buf;return src;
+}
+/* one voiced segment: sawtooth -> parallel bandpass formants -> gain envelope */
+function voiceSegment(ctx,dest,start,dur,finalOrVowel,f0,contour,level){
+  var isFinal=!!FINALS[finalOrVowel];
+  var src=ctx.createOscillator();src.type="sawtooth";
+  var pts=contour&&contour.length?contour:[1,1];
+  pts.forEach(function(mul,i){
+    var t=start+dur*(pts.length===1?0:i/(pts.length-1));
+    if(i===0)src.frequency.setValueAtTime(f0*mul,t);
+    else src.frequency.linearRampToValueAtTime(f0*mul,t);
+  });
+  var pre=ctx.createBiquadFilter();pre.type="lowpass";pre.frequency.value=4200;
+  src.connect(pre);
+  var gains=[1,.55,.3],Qs=[9,11,13];
+  var fStart=isFinal?formantAt(finalOrVowel,0):VOWELS[finalOrVowel].f;
+  var fMid=isFinal?formantAt(finalOrVowel,.5):fStart;
+  var fEnd=isFinal?formantAt(finalOrVowel,1):fStart;
+  var env=ctx.createGain();
+  env.gain.setValueAtTime(0,start);
+  env.gain.linearRampToValueAtTime(level,start+Math.min(.04,dur*.2));
+  env.gain.setValueAtTime(level,start+dur*.75);
+  env.gain.linearRampToValueAtTime(0,start+dur);
+  env.connect(dest);
+  for(var k=0;k<3;k++){
+    var bp=ctx.createBiquadFilter();bp.type="bandpass";bp.Q.value=Qs[k];
+    bp.frequency.setValueAtTime(fStart[k],start);
+    bp.frequency.linearRampToValueAtTime(fMid[k],start+dur/2);
+    bp.frequency.linearRampToValueAtTime(fEnd[k],start+dur);
+    var g=ctx.createGain();g.gain.value=gains[k];
+    pre.connect(bp);bp.connect(g);g.connect(env);
+  }
+  src.start(start);src.stop(start+dur+.02);
+}
+function playVowel(key,f0,dur){
+  var ctx=ensureAudio();if(!ctx||!VOWELS[key])return false;
+  if(ctx.resume)ctx.resume();
+  var master=ctx.createGain();master.gain.value=.5;master.connect(ctx.destination);
+  voiceSegment(ctx,master,ctx.currentTime+.02,dur||.6,key,f0||140,[1,1],.9);
+  return true;
+}
+function playSyllableAt(ctx,dest,start,syl,f0,dur){
+  var t=start,info=INITIALS[syl.initial];
+  var vowelDur=dur;
+  if(info&&(info.type==="fricative"||info.type==="affricate")){
+    var nd=info.type==="fricative"?.14:.11;
+    var noise=noiseSource(ctx,nd),bp=ctx.createBiquadFilter();
+    bp.type="bandpass";bp.frequency.value=info.freq||5000;bp.Q.value=.8;
+    var ng=ctx.createGain();ng.gain.setValueAtTime(.16,t);
+    ng.gain.linearRampToValueAtTime(0,t+nd);
+    noise.connect(bp);bp.connect(ng);ng.connect(dest);
+    noise.start(t);noise.stop(t+nd+.02);
+    t+=nd*.8;vowelDur=Math.max(.12,dur-nd*.8);
+  }else if(info&&info.type==="plosive"){
+    var pd=.05,pnoise=noiseSource(ctx,pd),php=ctx.createBiquadFilter();
+    php.type="highpass";php.frequency.value=1200;
+    var pg=ctx.createGain();pg.gain.setValueAtTime(.2,t);
+    pg.gain.exponentialRampToValueAtTime(.001,t+pd);
+    pnoise.connect(php);php.connect(pg);pg.connect(dest);
+    pnoise.start(t);pnoise.stop(t+pd+.02);
+    t+=.045;vowelDur=Math.max(.12,dur-.045);
+  }
+  var level=syl.tone===5?.45:.9;
+  if(syl.tone===5)vowelDur*=.6;
+  voiceSegment(ctx,dest,t,vowelDur,syl.final,f0,syl.contour,level);
+  return dur;
+}
+function playSequence(text,f0,durEach){
+  var ctx=ensureAudio();if(!ctx)return false;
+  var syls=parseSequence(text).filter(function(s){return s.valid;});
+  if(!syls.length)return false;
+  if(ctx.resume)ctx.resume();
+  var master=ctx.createGain();master.gain.value=.5;master.connect(ctx.destination);
+  var t=ctx.currentTime+.05,gap=.06;
+  syls.forEach(function(s){t+=playSyllableAt(ctx,master,t,s,f0||140,durEach||.42)+gap;});
+  return true;
+}
+/* ---------- UI ---------- */
+var state={vowel:"a",pitch:140,duration:.6};
+var $=function(id){return document.getElementById(id);};
+function drawSpectrum(){
+  var cv=$("spec");if(!cv||!cv.getContext)return;
+  var ctx;try{ctx=cv.getContext("2d");}catch(e){return;}if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var data=spectrumData(state.vowel,state.pitch,44);
+  var maxAmp=Math.max.apply(null,data.map(function(d){return d.amp;}))||1;
+  var maxFreq=state.pitch*44;
+  ctx.fillStyle="#8b7bb8";ctx.font="13px sans-serif";
+  [500,1000,2000,3000].forEach(function(f){
+    var x=f/maxFreq*W;ctx.fillRect(x,0,1,H-18);ctx.fillText(f+"Hz",x+3,H-4);});
+  data.forEach(function(d){
+    var x=d.freq/maxFreq*W,h=(d.amp/maxAmp)*(H-34);
+    var grad=ctx.createLinearGradient(0,H-18-h,0,H-18);
+    grad.addColorStop(0,"#f472b6");grad.addColorStop(1,"#7c3aed");
+    ctx.fillStyle=grad;ctx.fillRect(x-3,H-18-h,6,h);
+  });
+  ctx.fillStyle="#fff";
+  VOWELS[state.vowel].f.forEach(function(F,i){
+    var x=F/maxFreq*W;ctx.fillText("F"+(i+1)+" "+F,x-16,16);});
+}
+function renderParsed(){
+  var syls=parseSequence($("pinyin").value);
+  $("parsed").innerHTML=syls.map(function(s){
+    if(!s.valid)return '<span class="chip"><b>'+s.raw+'</b> 無法解析（韻母「'+s.final+'」不在表中）</span>';
+    return '<span class="chip"><b>'+s.raw+'</b> 聲母 '+(s.initial||"∅")+' ＋ 韻母 '+s.final+
+      '（'+s.vowels.join("→")+'）· 第 '+s.tone+' 聲 '+s.toneName+'</span>';
+  }).join("")||'<span class="mut">尚未輸入</span>';
+  return syls;
+}
+function init(){
+  var chart=$("vowel-chart");
+  Object.keys(VOWELS).forEach(function(k){
+    var v=VOWELS[k],b=document.createElement("button");
+    b.id="vowel-"+k;b.innerHTML="<b>"+k+"</b> "+v.zhuyin+"<small>F1 "+v.f[0]+" · F2 "+v.f[1]+" · F3 "+v.f[2]+"（約略）</small>";
+    if(k===state.vowel)b.classList.add("sel");
+    b.onclick=function(){state.vowel=k;
+      chart.querySelectorAll("button").forEach(function(x){x.classList.remove("sel");});
+      b.classList.add("sel");drawSpectrum();
+      if(!playVowel(k,state.pitch,state.duration))
+        $("spec-desc").textContent="此環境沒有 WebAudio，無法播放；頻譜示意仍可查看。";
+    };
+    chart.appendChild(b);
+  });
+  var tbody=$("formant-table").querySelector("tbody");
+  tbody.innerHTML=Object.keys(VOWELS).map(function(k){var v=VOWELS[k];
+    return "<tr><td><b>"+k+"</b></td><td>"+v.zhuyin+"</td><td>"+v.f[0]+"</td><td>"+v.f[1]+"</td><td>"+v.f[2]+"</td><td>"+v.desc+"</td></tr>";}).join("");
+  $("pitch").addEventListener("input",function(e){state.pitch=+e.target.value;
+    $("pitch-val").textContent=state.pitch+" Hz";drawSpectrum();});
+  $("duration").addEventListener("input",function(e){state.duration=+e.target.value/100;
+    $("dur-val").textContent=state.duration.toFixed(2)+" 秒";});
+  $("b-play-vowel").onclick=function(){
+    if(!playVowel(state.vowel,state.pitch,state.duration))
+      $("spec-desc").textContent="此環境沒有 WebAudio，無法播放。";};
+  $("pinyin").addEventListener("input",renderParsed);
+  document.querySelectorAll("[data-example]").forEach(function(b){
+    b.onclick=function(){$("pinyin").value=b.getAttribute("data-example");renderParsed();};});
+  $("b-play-seq").onclick=function(){
+    var syls=renderParsed(),okCount=syls.filter(function(s){return s.valid;}).length;
+    if(!okCount){$("seq-msg").textContent="沒有可播放的音節，請檢查拼音格式（例：ni3 hao3）。";return;}
+    $("seq-msg").textContent=playSequence($("pinyin").value,state.pitch,Math.max(.3,state.duration*.75))
+      ?"播放中："+okCount+" 個音節（合成示範，非真人語音）。"
+      :"此環境沒有 WebAudio，無法播放；解析結果如上。";
+  };
+  renderParsed();drawSpectrum();
+}
+window.__app={VOWELS:VOWELS,FINALS:FINALS,INITIALS:INITIALS,TONE_NAMES:TONE_NAMES,
+  toneContour:toneContour,parseSyllable:parseSyllable,parseSequence:parseSequence,
+  formantAt:formantAt,spectrumData:spectrumData,playVowel:playVowel,playSequence:playSequence,
+  state:state,renderParsed:renderParsed};
+init();
+</script>
+</body>
+</html>
